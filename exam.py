@@ -15,8 +15,7 @@ def import_data(filepath, train_medians=None, is_train=True):
     label_names_mapping = {
         'Student': 1,
         'Giant': 2,
-        'Vampire': 3,
-        'Monster': 4
+        'Vampire': 3
     }
 
     # 1. Target Encoding (Training Only)
@@ -126,8 +125,8 @@ if __name__ == "__main__":
     decoded_preds = [inverse_map[p] for p in preds]
 
     # Save output
-    with open('labels.txt', 'w') as f:
+    with open('predictions.txt', 'w') as f:
         for label in decoded_preds:
             f.write(f"{label}\n")
     
-    print(f"\nFinal: {best_name} selected. Labels saved to labels.txt.")
+    print(f"\nFinal: {best_name} selected. Predictions saved to predictions.txt.")
