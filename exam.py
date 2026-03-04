@@ -6,6 +6,8 @@ from sklearn.model_selection import cross_val_score
 from sklearn.ensemble import AdaBoostClassifier
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import GradientBoostingClassifier
+
 
 def import_training_data(filepath):
     '''
@@ -89,15 +91,20 @@ if __name__ == "__main__":
     # Initialize models
     # Increased n_estimators and depth for better generalization on dirty data
     ada_dt = AdaBoostClassifier(
-        base_estimator=DecisionTreeClassifier(max_depth=3), 
+        base_estimator=DecisionTreeClassifier(max_depth=5), 
         n_estimators=200, 
         random_state=42
     )
-    rf = RandomForestClassifier(n_estimators=300, random_state=42)
+    rf = RandomForestClassifier(n_estimators=500, ax_features='sqrt')
+
+    # More models
+    gb = GradientBoostingClassifier(n_estimators=200, max_depth=3, random_state=42)
+   
 
     models = {
         "AdaBoosted DT": ada_dt,
-        "Random Forest": rf
+        "Random Forest": rf,
+        "Gradient Boosting": gb
     }
 
     better_classifier = None
@@ -105,6 +112,8 @@ if __name__ == "__main__":
     for name, model in models.items():
         scores = cross_val_score(model, Xtrain, ytrain, cv=5)
         print(f"{name} Mean CV Score: {scores.mean():.3f}")
+        # and STD for insight into stability
+        print(f"\t\t\tStd: {scores.std():.3f}")
 
         if scores.mean() > best_score:
             best_score = scores.mean()

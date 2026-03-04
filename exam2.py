@@ -1,100 +1,133 @@
 import pandas as pd
 import numpy as np
-from sklearn.preprocessing import LabelEncoder, StandardScaler
-from sklearn.ensemble import RandomForestClassifier, AdaBoostClassifier
-from sklearn.tree import DecisionTreeClassifier
 from sklearn.model_selection import cross_val_score
+from sklearn.ensemble import AdaBoostClassifier, RandomForestClassifier, GradientBoostingClassifier
+from sklearn.tree import DecisionTreeClassifier
 
-def clean_data(df):
+def clean_data(df, train_medians=None, is_train=True):
     """
-    EXAM STRATEGY: The README says 'there may be problems'.
-    Check for: 
-    1. Impossible numerical values (e.g., height_index = 99999).
-    2. Typos in categorical labels (e.g., 'Student' vs 'student').
+    Refined Feature Engineering & Dictionary Mapping.
+    1. Extracts Clan IDs.
+    2. Maps Booleans to 1/0.
+    3. Maps Strings to specific Integers via hardcoded dictionaries.
+    4. Preserves the 'Vampire' missing data signal.
     """
-    # Example: Drop rows where target is missing
-    if 'species' in df.columns:
-        df = df.dropna(subset=['species'])
+    df = df.copy()
+
+    # 1. Feature Engineering: Ancestral Code extraction
+    if 'ancestral_code' in df.columns:
+        # Extract the numeric part of 'CLAN_XXXX'
+        df['clan_id'] = df['ancestral_code'].str.extract(r'(\d+)').astype(float)
+        df.drop(columns=['ancestral_code'], inplace=True)
+
+    # 2. Domain-Specific Interaction: Limb Residuals
+    if 'limb_ratio_B' in df.columns and 'height_index' in df.columns:
+        df['limb_residual'] = df['limb_ratio_B'] - df['height_index']
+        df.drop(columns=['limb_ratio_B'], inplace=True)
+
+    # 3. Boolean to Integer (Strict 1-0 mapping)
+    if 'symmetry_flag' in df.columns:
+        df['symmetry_flag'] = df['symmetry_flag'].map(
+            {True: 1, False: 0, 'True': 1, 'False': 0}
+        ).fillna(0).astype(int)
+
+    # 4. EXPLICIT DICTIONARY MAPPING (Replacing LabelEncoder)
+    dance_map = {
+        'Hambogris': 0, 
+        'Slängpolskorgris': 1, 
+        'Polkagris': 2,
+        'Schottisgris': 3, 
+        'Polskorgris': 4
+    }
+    if 'dance_style' in df.columns:
+        df['dance_style'] = df['dance_style'].map(dance_map).fillna(-1).astype(int)
+
+    # 5. Strategic Missing Value Handling (The Vampire Signal)
+    # Binary flag for missingness + Sentinel value in the column
+    df['diet_signal_1_missing'] = df['diet_signal_1'].isnull().astype(int)
+    df['diet_signal_1'] = pd.to_numeric(df['diet_signal_1'], errors='coerce')
+    # Use -999 as a sentinel value so the tree can split on it
+    df['diet_signal_1'] = df['diet_signal_1'].fillna(-999)
+
+    # 6. Target Mapping (Training only)
+    species_map = {'Student': 0, 'Giant': 1, 'Vampire': 2, 'Monster': 3}
+    inverse_species_map = {v: k for k, v in species_map.items()}
     
-    # YOU MUST: Identify and filter outliers here based on your data analysis.
-    # df = df[df['height_index'] < some_threshold]
+    if is_train and 'species' in df.columns:
+        df['species'] = df['species'].map(species_map)
+        # Drop rows where target is corrupted or missing
+        df.dropna(subset=['species'], inplace=True)
+
+    # 7. Median Imputation for noise/remaining missing values
+    if is_train:
+        train_medians = df.drop(columns=['species'], errors='ignore').median(numeric_only=True)
+    
+    df.fillna(train_medians, inplace=True)
+    
+    # Final check: Force all to numeric (handles "Bullshit" strings in numeric columns)
+    label_col = 'species' if 'species' in df.columns else None
+    for c in [col for col in df.columns if col != label_col]:
+        df[c] = pd.to_numeric(df[c], errors='coerce').fillna(0)
+
+    if is_train:
+        return df, train_medians, inverse_species_map
     
     return df
 
-def process_data(df, encoders=None, training=True):
-    df = clean_data(df)
+def run_experiment():
+    # Load raw data
+    try:
+        train_raw = pd.read_csv('TrainOnMe_orig.csv')
+        eval_raw = pd.read_csv('EvaluateOnMe.csv')
+    except FileNotFoundError:
+        print("Error: Ensure TrainOnMe_orig.csv and EvaluateOnMe.csv are in the directory.")
+        return
+
+    # Process data
+    train_clean, medians, target_decoder = clean_data(train_raw, is_train=True)
+    eval_clean = clean_data(eval_raw, train_medians=medians, is_train=False)
+
+    # Setup Training Tensors
+    Xtrain = train_clean.drop(columns=['species']).values
+    ytrain = train_clean['species'].values
+    Xeval = eval_clean.values
+
+    # Models
+    models = {
+        "Random Forest": RandomForestClassifier(n_estimators=300, max_depth=15, random_state=42),
+        "AdaBoost (D5)": AdaBoostClassifier(
+            base_estimator=DecisionTreeClassifier(max_depth=5), 
+            n_estimators=200, random_state=42
+        ),
+        "Gradient Boosting": GradientBoostingClassifier(n_estimators=250, learning_rate=0.1, random_state=42)
+    }
+
+    best_model_name = None
+    best_score = 0
+
+    print("--- Cross-Validation Results ---")
+    for name, model in models.items():
+        scores = cross_val_score(model, Xtrain, ytrain, cv=5)
+        print(f"{name}: Mean Accuracy = {scores.mean():.4f}")
+
+        if scores.mean() > best_score:
+            best_score = scores.mean()
+            best_model_name = name
+
+    # Final Prediction
+    winner = models[best_model_name]
+    winner.fit(Xtrain, ytrain)
+    preds = winner.predict(Xeval)
     
-    # Separate target
-    y = None
-    if 'species' in df.columns:
-        y = df['species']
-        df = df.drop(columns=['species'])
+    # Map back to strings using the inverse dictionary
+    final_labels = [target_decoder[p] for p in preds]
 
-    # Handle Missing Values
-    for col in df.columns:
-        if df[col].dtype == 'object':
-            df[col] = df[col].fillna(df[col].mode()[0])
-        else:
-            df[col] = df[col].fillna(df[col].median())
-
-    # Categorical Encoding (The right way)
-    if encoders is None:
-        encoders = {}
-
-    categorical_cols = df.select_dtypes(include=['object']).columns
-    for col in categorical_cols:
-        if training:
-            le = LabelEncoder()
-            df[col] = le.fit_transform(df[col].astype(str))
-            encoders[col] = le
-        else:
-            # Handle unseen labels in evaluation data safely
-            le = encoders[col]
-            df[col] = df[col].map(lambda s: s if s in le.classes_ else le.classes_[0])
-            df[col] = le.transform(df[col].astype(str))
-
-    return df, y, encoders
-
-
-def train_and_evaluate(X, y):
-    # Scale features! Decision Trees don't strictly need it, 
-    # but it's best practice for many ensemble methods.
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(X)
-
-    # Use a more sophisticated Random Forest
-    model = RandomForestClassifier(
-        n_estimators=500, 
-        max_depth=15, 
-        min_samples_split=5,
-        random_state=42,
-        n_jobs=-1
-    )
-
-    scores = cross_val_score(model, X_scaled, y, cv=5)
-    print(f"Mean CV Accuracy: {scores.mean():.4f} (+/- {scores.std() * 2:.4f})")
-    
-    model.fit(X_scaled, y)
-    return model, scaler
-
-if __name__ == "__main__":
-    # Load and Process
-    train_df = pd.read_csv('TrainOnMe_orig.csv')
-    X_train_processed, y_train, encoders = process_data(train_df, training=True)
-    
-    # Train
-    model, scaler = train_and_evaluate(X_train_processed, y_train)
-    
-    # Predict on Evaluation Set
-    eval_df = pd.read_csv('EvaluateOnMe.csv')
-    X_eval_processed, _, _ = process_data(eval_df, encoders=encoders, training=False)
-    X_eval_scaled = scaler.transform(X_eval_processed)
-    
-    predictions = model.predict(X_eval_scaled)
-    
-    # FINAL SUBMISSION FORMATTING (Strictly follow README)
+    # Save output
     with open('labels.txt', 'w') as f:
-        for label in predictions:
+        for label in final_labels:
             f.write(f"{label}\n")
     
-    print("Predictions saved to labels.txt. Verify there is no header!")
+    print(f"\nFinal model: {best_model_name}. Predictions saved to labels.txt.")
+
+if __name__ == "__main__":
+    run_experiment()
