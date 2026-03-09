@@ -29,6 +29,10 @@ def import_data(filepath, train_medians=None, is_train=True):
     if 'ancestral_code' in df.columns:
         df['ancestral_code'] = df['ancestral_code'].str.extract(r'(\d+)').astype(float)
 
+    # # Remove ascentral
+    # if 'ancestral_code' in df.columns:
+    #     df = df.drop(columns=['ancestral_code'])
+
     if 'limb_ratio_B' in df.columns and 'height_index' in df.columns:
         # The Proportional Signal
         df['limb_height_ratio'] = df['limb_ratio_B'] / (df['height_index'] + 1e-9) 
